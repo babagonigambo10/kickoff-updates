@@ -1,0 +1,104 @@
+name: Publish release
+# Manual only. Pulls an approved, published Kickoff release from the PRIVATE source repo, verifies it,
+# republishes it as a release asset HERE (public), then updates version.json.
+# Needs one secret: KICKOFF_SRC_TOKEN = fine-grained token, read-only Contents on the Kickoff source repo ONLY.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Source release tag to publish, e.g. v1.0.0'
+        required: true
+permissions:
+  contents: write
+concurrency: publish
+env:
+  SRC: babagonigambo10/kickoff-
+  APP_ID: com.siditech.kickoff
+  # Public SHA-256 of the RELEASE signing certificate (from the v1.0.0 release notes).
+  EXPECTED_CERT_SHA256: 4074ff68d02a2d9bfc953445d0d770484a69af73a8809da2a224c00db0e9e87d
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Resolve source release
+        id: rel
+        env:
+          GH_TOKEN: ${{ secrets.KICKOFF_SRC_TOKEN }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          [ -n "$GH_TOKEN" ] || { echo "Secret KICKOFF_SRC_TOKEN is not set. See README."; exit 1; }
+          TAG="$INPUT_TAG"
+          [[ "$TAG" =~ ^v[0-9]+(\.[0-9]+){1,3}$ ]] || { echo "Refusing tag: $TAG"; exit 1; }
+          if GH_TOKEN="${{ github.token }}" gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "$TAG already published here; never overwriting."; echo "skip=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          gh api "repos/$SRC/releases/tags/$TAG" > rel.json
+          [ "$(jq -r .draft rel.json)" = "false" ] || { echo "draft release"; exit 1; }
+          ASSET=$(jq -r '[.assets[]|select(.name|test("\\.apk$"))][0].name' rel.json)
+          DIGEST=$(jq -r '[.assets[]|select(.name|test("\\.apk$"))][0].digest' rel.json)
+          [[ "$ASSET" =~ ^[A-Za-z0-9._-]+\.apk$ ]] || { echo "bad asset name"; exit 1; }
+          [[ "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]] || { echo "no sha256 digest on asset"; exit 1; }
+          gh release download "$TAG" -R "$SRC" -p "$ASSET" -O app.apk
+          {
+            echo "skip=false"; echo "tag=$TAG"; echo "asset=$ASSET"; echo "sha=${DIGEST#sha256:}"
+            echo "pre=$(jq -r .prerelease rel.json)"; echo "date=$(jq -r .published_at rel.json)"
+          } >> "$GITHUB_OUTPUT"
+      - name: Verify
+        if: steps.rel.outputs.skip != 'true'
+        env:
+          SHA: ${{ steps.rel.outputs.sha }}
+        run: |
+          set -euo pipefail
+          [ "$(sha256sum app.apk | cut -d' ' -f1)" = "$SHA" ] || { echo "checksum mismatch"; exit 1; }
+          BT=$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)
+          B="$ANDROID_HOME/build-tools/$BT"
+          "$B/aapt" dump badging app.apk | head -1 > badging.txt
+          PKG=$(sed -n "s/.*package: name='\([^']*\)'.*/\1/p" badging.txt)
+          VC=$(sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" badging.txt)
+          VN=$(sed -n "s/.*versionName='\([^']*\)'.*/\1/p" badging.txt)
+          [ "$PKG" = "$APP_ID" ] || { echo "package mismatch: $PKG"; exit 1; }
+          [ -n "$VC" ] && [ -n "$VN" ] || { echo "no version info"; exit 1; }
+          CERT=$("$B/apksigner" verify --print-certs app.apk | sed -n 's/.*certificate SHA-256 digest: //p' | head -1)
+          [ "$CERT" = "$EXPECTED_CERT_SHA256" ] || { echo "signing certificate mismatch"; exit 1; }
+          CUR=0; [ -f version.json ] && CUR=$(jq -r '.versionCode // 0' version.json)
+          [ "$VC" -gt "$CUR" ] || { echo "versionCode $VC is not newer than published $CUR"; exit 1; }
+          echo "VC=$VC" >> "$GITHUB_ENV"; echo "VN=$VN" >> "$GITHUB_ENV"
+      - name: Publish release asset
+        if: steps.rel.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.rel.outputs.tag }}
+          ASSET: ${{ steps.rel.outputs.asset }}
+          PRE: ${{ steps.rel.outputs.pre }}
+          SHA: ${{ steps.rel.outputs.sha }}
+        run: |
+          set -euo pipefail
+          mv app.apk "$ASSET"
+          FLAG=""; [ "$PRE" = "true" ] && FLAG="--prerelease"
+          gh release create "$TAG" "$ASSET" -R "$GITHUB_REPOSITORY" --title "Kickoff $VN" $FLAG \
+            --notes "Verified copy of the $TAG release. SHA-256: $SHA"
+      - name: Verify public download, then update metadata
+        if: steps.rel.outputs.skip != 'true'
+        env:
+          TAG: ${{ steps.rel.outputs.tag }}
+          ASSET: ${{ steps.rel.outputs.asset }}
+          SHA: ${{ steps.rel.outputs.sha }}
+          PUBLISHED: ${{ steps.rel.outputs.date }}
+        run: |
+          set -euo pipefail
+          URL="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$ASSET"
+          curl -fsSL -o check.apk "$URL"
+          [ "$(sha256sum check.apk | cut -d' ' -f1)" = "$SHA" ] || { echo "public download checksum mismatch"; exit 1; }
+          SIZE=$(stat -c%s check.apk)
+          UPD=$(date -u -d "$PUBLISHED" '+%Y-%m-%d %H:%M UTC')
+          NOTES=$(jq -r '.body // ""' rel.json | head -1 | cut -c1-300)
+          jq -n --arg id "$APP_ID" --argjson vc "$VC" --arg vn "$VN" --arg apk "$URL" --arg sha "$SHA" \
+             --argjson size "$SIZE" --arg upd "$UPD" --arg notes "$NOTES" \
+             '{id:$id,name:"Kickoff",versionCode:$vc,versionName:$vn,apk:$apk,sha256:$sha,size:$size,updated:$upd,notes:$notes}' > version.json
+          rm -f rel.json badging.txt check.apk
+          git config user.name "sidi-tech-release-bot"; git config user.email "actions@users.noreply.github.com"
+          git add version.json
+          git commit -m "Release $VN (versionCode $VC)"
+          git push
