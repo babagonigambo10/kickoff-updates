@@ -1,0 +1,11 @@
+{
+  "id": "com.siditech.kickoff",
+  "name": "Kickoff",
+  "versionCode": 3,
+  "versionName": "1.0.0",
+  "apk": "https://github.com/babagonigambo10/kickoff-updates/releases/download/v1.0.0/Kickoff-SIDI-TECH-v1.0.0.apk",
+  "sha256": "72ace890fcbf3b817d494975e0b655c7e07a0aa694d3ff7ed21bdf3f318476ab",
+  "size": 3610003,
+  "updated": "2026-11-14 09:11 UTC",
+  "notes": "First Android release (beta) of the Kickoff tournament manager."
+}

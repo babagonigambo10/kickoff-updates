@@ -2,7 +2,9 @@
 
 Football tournament manager for local football and eFootball leagues. Beta. Needs Android 7.0 or newer.
 
-**Latest release: not published here yet.** Expected for v1.0.0: SHA-256 `72ace890fcbf3b817d494975e0b655c7e07a0aa694d3ff7ed21bdf3f318476ab` (3,610,003 bytes).
+**Latest release: Kickoff 1.0.0 (beta), versionCode 3.** Download: [Kickoff-SIDI-TECH-v1.0.0.apk](https://github.com/babagonigambo10/kickoff-updates/releases/download/v1.0.0/Kickoff-SIDI-TECH-v1.0.0.apk), 3,610,003 bytes, SHA-256 `72ace890fcbf3b817d494975e0b655c7e07a0aa694d3ff7ed21bdf3f318476ab`. Package `com.siditech.kickoff`.
+
+Check the file after downloading: `sha256sum Kickoff-SIDI-TECH-v1.0.0.apk` must print the SHA-256 above. `version.json` is the machine-readable description the SIDI TECH App Library reads.
 
 ## Publishing a release (owner only)
 
